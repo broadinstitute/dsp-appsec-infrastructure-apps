@@ -39,7 +39,7 @@ def zap_connect():
             headers = { "X-ZAP-API-Key" : apikey }
             resp = requests.get(version_endpoint, proxies=proxies, headers=headers,
                                 timeout=int(TIMEOUT_MINS*60)/2)
-            logging.info(f"Response code from requesting ZAP versionon startup: {resp.status_code}")
+            logging.info(f"Response code from requesting ZAP version on startup: {resp.status_code}")
             if int(resp.status_code) == 200:
                 return zap
         except Exception as e:
@@ -286,7 +286,7 @@ def zap_set_iap_token(client_id):
 
 def zap_report(zap: ZAPv2, project: str, scan_type: ScanType, sites: str):
     """
-    Generate ZAP scan XML report.
+    Generate ZAP scan JSON report.
     """
     zap.core.set_option_merge_related_alerts(True)
 
@@ -294,10 +294,10 @@ def zap_report(zap: ZAPv2, project: str, scan_type: ScanType, sites: str):
     # The more advanced zap report api calls require a directory local to zap
     # But you can download known files from /home/zap/.ZAP/transfer if you use an API key
     date = datetime.today()
-    filename = f"{project}_{scan_type}-scan_report-{date.strftime('%Y-%m-%d')}.xml"
+    filename = f"{project}_{scan_type}-scan_report-{date.strftime('%Y-%m-%d')}.json"
     filename = filename.replace("-", "_").replace(" ", "")
 
-    template = "traditional-xml"
+    template = "traditional-json"
     report_dir = "/home/zap/.ZAP/transfer"
     # The sites parameter can take several urls separated with '|'.
     # Adding further sites to scope could be done by concatenating
