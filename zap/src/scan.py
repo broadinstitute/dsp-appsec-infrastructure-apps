@@ -3,6 +3,7 @@
 Runs ZAP scan, uploads results to Code Dx and GCS, and alerts Slack.
 """
 
+import json
 import logging
 import os
 import re
@@ -319,7 +320,7 @@ def slack_alert_with_report(  # pylint: disable=too-many-arguments
 def slack_alert_without_report(  # pylint: disable=too-many-arguments
         token: str,
         channel: str,
-        xml_report_url: str,
+        zap_export_url: str,
         product_id: str,
         dd: str,
         target_url: str
@@ -334,10 +335,10 @@ def slack_alert_without_report(  # pylint: disable=too-many-arguments
 
     slack = SlackClient(token)
 
-    if xml_report_url:
+    if zap_export_url:
         gcs_slack_text = (
             "New vulnerability report uploaded to GCS bucket: " +
-                f"{xml_report_url}\n and DefectDojo product: {dd}product/{product_id}"
+                f"{zap_export_url}\n and DefectDojo product: {dd}product/{product_id}"
         )
         slack.chat_postMessage(channel=channel, text=gcs_slack_text)
         logging.info("Alert sent to Slack channel for GCS bucket and DefectDojo upload report")
@@ -352,7 +353,7 @@ def slack_alert_without_report(  # pylint: disable=too-many-arguments
 # match a hash after a hyphen or dot, and only match 8 or 9 characters of hex
 URI_HASH_REGEX = re.compile(r"[-\.][a-zA-Z0-9]{8,9}(?![a-fA-F0-9])")
 
-def clean_uri_path(xml_report):
+def clean_uri_path_xml(xml_report):
     """
     Remove the changing hash from the path of static resources in zap report.
     """
@@ -365,6 +366,27 @@ def clean_uri_path(xml_report):
         r=r._replace(path=URI_HASH_REGEX.sub('', r.path))
         uri.text = urlunparse(r)
     tree.write(xml_report)
+
+def clean_uri_path_json(json_report_path):
+    """
+    Remove the changing hash from the path of static resources in zap report.
+
+    """
+    with open(json_report_path, "r") as report_file:
+        data = json.load(report_file)
+
+    #There's a hash in bundled files that is causing flaws to not match
+    # this should remove the hash.
+    site_list = data.get("site", [])
+    for i, site_elem in enumerate(site_list):
+        for j, alert in enumerate(site_elem.get("alerts",[])):
+            for k, instance in enumerate(alert.get("instances",[])):
+                uri = instance.get("uri")
+                r=urlparse(uri)
+                r=r._replace(path=URI_HASH_REGEX.sub('', r.path))
+                data["site"][i]["alerts"][j]["instances"][k]["uri"] = urlunparse(r)
+    with open(json_report_path, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=4)
 
 def get_codedx_findings_json(cdx,codedx_project):
     """
@@ -453,7 +475,7 @@ def hail_compliance_export(results_json, project_name, cdx_report_filename):
     
 def upload_googledrive(scan_type, zap_filename, codedx_project, report_file, slack_token, slack_channel, csv_report_name=None):
     """
-    Uploads the xml and initial codedx reports to the appropriate google drive location,
+    Uploads the zap export and initial codedx reports to the appropriate google drive location,
     according to scan type.
     """
     root_id = os.getenv('DRIVE_ROOT_ID', None)
@@ -474,6 +496,7 @@ def upload_googledrive(scan_type, zap_filename, codedx_project, report_file, sla
             raise RuntimeError("The provided gdrive folder ID was not found.")
         date = datetime.today()
         date = drivehelper.adjust_date(date)
+        # The folder is called XML, but will now contain JSON files. Renaming the folder may break automation.
         _, xml_folder_dict, zap_raw_folder = drivehelper.get_upload_folders(folder_structure, date)
         file = drivehelper.upload_file_to_drive(zap_filename,
                                                     xml_folder_dict.get('id'),
@@ -514,7 +537,7 @@ def main(): # pylint: disable=too-many-locals
     """
     - Run ZAP scan
     - Upload results to Code Dx
-    - Upload ZAP XML report to GCS, if needed
+    - Upload ZAP report to GCS, if needed
     - Send a Slack alert with Code Dx report, if needed.
     """
     client = google.cloud.logging.Client()
@@ -560,7 +583,7 @@ def main(): # pylint: disable=too-many-locals
             logging.info("Severities: %s", ", ".join(
                 s.value for s in severities))
 
-            (zap_filename, session_filename) = zap_compliance_scan(
+            (zap_xml_filename, zap_json_filename, session_filename) = zap_compliance_scan(
                 dojo_product_name, target_url, scan_type)
 
             # optionally, upload them to GCS
@@ -569,30 +592,37 @@ def main(): # pylint: disable=too-many-locals
                 xml_report_url = upload_gcs(
                     bucket_name,
                     scan_type,
-                    zap_filename,
+                    zap_xml_filename,
                     subfoldername='raw'
                 )
+                upload_gcs(
+                    bucket_name,
+                    scan_type,
+                    zap_json_filename,
+                    )
                 upload_gcs(
                     session_bucket,
                     scan_type,
                     session_filename,
-                )
+                    )
 
             #removes hash from certain static files to improve flaw matching.
-            #done after upload of raw report to GCS to preserve raw report xml.
-            clean_uri_path(zap_filename)
+            #done after upload of raw report to GCS to preserve raw report.
+            clean_uri_path_xml(zap_xml_filename)
 
             #upload scrubbed results in case we need to do a manual upload
             if scan_type in (ScanType.UI, ScanType.LEOAPP, ScanType.BEEHIVE):
+                logging.info("Uploading clean zap export to GCS")
                 xml_report_url = upload_gcs(
                     bucket_name,
                     scan_type,
-                    zap_filename,
+                    zap_xml_filename,
                     subfoldername='clean'
                 )
 
             # upload its results in defectDojo
-            defectdojo_upload(product_id, zap_filename,
+            logging.info("Uploading zap export to defect dojo")
+            defectdojo_upload(product_id, zap_xml_filename,
                               defect_dojo_key, defect_dojo_user, defect_dojo)
 
 
@@ -611,7 +641,7 @@ def main(): # pylint: disable=too-many-locals
             # upload its results to Code Dx
             cdx = CodeDx(codedx_url, codedx_api_key)
 
-            cdx_filename = codedx_upload(cdx, codedx_project, zap_filename)
+            cdx_filename = codedx_upload(cdx, codedx_project, zap_xml_filename)
 
             # alert Slack, if needed
             slack_alert_with_report(
@@ -626,7 +656,7 @@ def main(): # pylint: disable=too-many-locals
             )
 
             report_name = None
-            # Upload Terra scan XMLs and CodeDx reports to Google Drive.
+            # Upload Terra scan zap exports and CodeDx reports to Google Drive.
             logging.info("ready to upload to google drive")
             if scan_type in (ScanType.HAILAPI, ScanType.HAILAUTH):
                 logging.info("Pulling findings JSON for hail to build report CSV.")
@@ -634,7 +664,7 @@ def main(): # pylint: disable=too-many-locals
                 report_name = hail_compliance_export(findings_json, codedx_project, cdx_filename)
 
 
-            upload_googledrive(scan_type, zap_filename, codedx_project, cdx_filename, slack_token, slack_channel, report_name)
+            upload_googledrive(scan_type, zap_xml_filename, codedx_project, cdx_filename, slack_token, slack_channel, report_name)
 
             zap_shutdown()
             return
