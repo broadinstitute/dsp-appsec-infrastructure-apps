@@ -607,6 +607,7 @@ def main(): # pylint: disable=too-many-locals
 
             #upload scrubbed results in case we need to do a manual upload
             if scan_type in (ScanType.UI, ScanType.LEOAPP, ScanType.BEEHIVE):
+                logging.info("Uploading clean zap export to GCS")
                 xml_report_url = upload_gcs(
                     bucket_name,
                     scan_type,
@@ -615,6 +616,7 @@ def main(): # pylint: disable=too-many-locals
                 )
 
             # upload its results in defectDojo
+            logging.info("Uploading zap export to defect dojo")
             defectdojo_upload(product_id, zap_filename,
                               defect_dojo_key, defect_dojo_user, defect_dojo)
 
