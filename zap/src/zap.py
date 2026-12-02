@@ -284,9 +284,9 @@ def zap_set_iap_token(client_id):
     return open_id_connect_token
 
 
-def zap_report(zap: ZAPv2, project: str, scan_type: ScanType, sites: str):
+def zap_reports(zap: ZAPv2, project: str, scan_type: ScanType, sites: str):
     """
-    Generate ZAP scan JSON report.
+    Generate ZAP scan XML and JSON report.
     """
     zap.core.set_option_merge_related_alerts(True)
 
@@ -294,10 +294,12 @@ def zap_report(zap: ZAPv2, project: str, scan_type: ScanType, sites: str):
     # The more advanced zap report api calls require a directory local to zap
     # But you can download known files from /home/zap/.ZAP/transfer if you use an API key
     date = datetime.today()
-    filename = f"{project}_{scan_type}-scan_report-{date.strftime('%Y-%m-%d')}.json"
+    filename = f"{project}_{scan_type}-scan_report-{date.strftime('%Y-%m-%d')}"
     filename = filename.replace("-", "_").replace(" ", "")
+    xml_filename = filename + ".xml"
+    json_filename = filename + ".json"
 
-    template = "traditional-json"
+    template = "traditional-xml"
     report_dir = "/home/zap/.ZAP/transfer"
     # The sites parameter can take several urls separated with '|'.
     # Adding further sites to scope could be done by concatenating
@@ -310,10 +312,24 @@ def zap_report(zap: ZAPv2, project: str, scan_type: ScanType, sites: str):
                                             reportdir= report_dir)
     logging.info(return_message)
     # If successful we now have a report sitting in the transfer directory of the zap container
-    report_data = zap.core.file_download(filename)
-    with open(filename, "w") as report_file:
+    report_data = zap.core.file_download(xml_filename)
+    with open(xml_filename, "w") as report_file:
         report_file.write(report_data)
-    return filename
+
+    template = "traditional-json"
+    return_message = zap.reports.generate(title=project,
+                                                reportfilename=filename,
+                                                template=template,
+                                                contexts=project,
+                                                sites=sites,
+                                                reportdir= report_dir)
+    logging.info(return_message)
+    # If successful we now have a report sitting in the transfer directory of the zap container
+    report_data = zap.core.file_download(json_filename)
+    with open(json_filename, "w") as report_file:
+        report_file.write(report_data)
+    
+    return xml_filename, json_filename
 
 
 def zap_save_session(zap: ZAPv2,
@@ -478,7 +494,7 @@ def zap_compliance_scan(
             break    
 
     logging.info("Scan complete. Cumulative alerts: %s", zap.alert.alerts_summary())
-    filename = zap_report(zap, project, scan_type, f"https://{host}")
+    xml_filename,json_filename = zap_reports(zap, project, scan_type, f"https://{host}")
     session_file = zap_save_session(zap, project, scan_type)
 
-    return (filename, session_file)
+    return (xml_filename, json_filename, session_file)

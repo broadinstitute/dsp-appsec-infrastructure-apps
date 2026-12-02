@@ -583,7 +583,7 @@ def main(): # pylint: disable=too-many-locals
             logging.info("Severities: %s", ", ".join(
                 s.value for s in severities))
 
-            (zap_filename, session_filename) = zap_compliance_scan(
+            (zap_xml_filename, zap_json_filename, session_filename) = zap_compliance_scan(
                 dojo_product_name, target_url, scan_type)
 
             # optionally, upload them to GCS
@@ -592,18 +592,23 @@ def main(): # pylint: disable=too-many-locals
                 xml_report_url = upload_gcs(
                     bucket_name,
                     scan_type,
-                    zap_filename,
+                    zap_xml_filename,
                     subfoldername='raw'
                 )
+                upload_gcs(
+                    bucket_name,
+                    scan_type,
+                    zap_json_filename,
+                    )
                 upload_gcs(
                     session_bucket,
                     scan_type,
                     session_filename,
-                )
+                    )
 
             #removes hash from certain static files to improve flaw matching.
             #done after upload of raw report to GCS to preserve raw report.
-            clean_uri_path_json(zap_filename)
+            clean_uri_path_xml(zap_xml_filename)
 
             #upload scrubbed results in case we need to do a manual upload
             if scan_type in (ScanType.UI, ScanType.LEOAPP, ScanType.BEEHIVE):
@@ -611,13 +616,13 @@ def main(): # pylint: disable=too-many-locals
                 xml_report_url = upload_gcs(
                     bucket_name,
                     scan_type,
-                    zap_filename,
+                    zap_xml_filename,
                     subfoldername='clean'
                 )
 
             # upload its results in defectDojo
             logging.info("Uploading zap export to defect dojo")
-            defectdojo_upload(product_id, zap_filename,
+            defectdojo_upload(product_id, zap_xml_filename,
                               defect_dojo_key, defect_dojo_user, defect_dojo)
 
 
@@ -636,7 +641,7 @@ def main(): # pylint: disable=too-many-locals
             # upload its results to Code Dx
             cdx = CodeDx(codedx_url, codedx_api_key)
 
-            cdx_filename = codedx_upload(cdx, codedx_project, zap_filename)
+            cdx_filename = codedx_upload(cdx, codedx_project, zap_xml_filename)
 
             # alert Slack, if needed
             slack_alert_with_report(
@@ -659,7 +664,7 @@ def main(): # pylint: disable=too-many-locals
                 report_name = hail_compliance_export(findings_json, codedx_project, cdx_filename)
 
 
-            upload_googledrive(scan_type, zap_filename, codedx_project, cdx_filename, slack_token, slack_channel, report_name)
+            upload_googledrive(scan_type, zap_xml_filename, codedx_project, cdx_filename, slack_token, slack_channel, report_name)
 
             zap_shutdown()
             return
